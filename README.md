@@ -130,6 +130,12 @@ the real prompt comes back from the scrollback model:
 
 ## Highlights
 
+- **In the 1.3.3 beta** (five requests from Hexaae): a **window
+  menu** that shows the keys — Iconify, Copy, Paste, the line editor,
+  the scrollback (`NOMENU` turns it off); **Alt+Return** keeps a line
+  in the history without running it; Tab completion **quotes names
+  with blanks** and works on `DEFER` and `PATH` assigns; a Ctrl drop
+  leaves no blank after the drawer, so the file name can be typed on.
 - **New in 1.3.0**: **Ctrl+P** repeats the argument before the
   cursor, quoted names whole; **Alt+Tab** completes a command from
   the resident list, `C:` (every directory of a multi-directory

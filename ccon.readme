@@ -159,7 +159,10 @@ LIMITATIONS
 
   - CSI K erases to black under colour
 
-  - Completion: no quoted words, one menu page of 80
+  - Completion: one menu page of 80
+
+  - The window menu is there in cooked mode only (not at csh's
+    prompt, which edits in raw mode)
 
   - Pasting into a fullscreen program (Ed) stops at ~2000 bytes
     and beeps; cooked-mode paste has no limit
@@ -177,6 +180,17 @@ LIMITATIONS
 
 
 HISTORY
+
+  1.3.3 (beta 1) - five requests from Hexaae
+    - Alt+Return keeps the line in the history without running it
+    - Tab completion puts a name with a blank in quotes, path and
+      all, and completes inside an open quote
+    - Tab completion works on DEFER and PATH assigns, on devices
+      not started yet and in every directory of an Assign ADD
+    - A Ctrl drop (the icon's drawer) ends without a blank, so a
+      file name can be typed after it
+    - A menu on the window shows the keys: Iconify, Copy, Paste,
+      the line editor and the scrollback. NOMENU turns it off
 
   1.3.2
     - An icon dropped on a CCON window makes that window active,

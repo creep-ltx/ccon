@@ -1,5 +1,5 @@
 ==========================================================================
-                               CCON: 1.3.2
+                              CCON: 1.3.3b1
             a console handler with output scrollback and a
                    modern line editor, for AmigaOS.
 ==========================================================================
@@ -68,6 +68,7 @@
       back, not just commands - the same key, retargeted
     - RAMIGA-V pastes safely, one line at a time, never blindly
       running a whole clipboard's worth of commands
+    - a window menu that shows what the keys are (1.3.3)
     - a raw twin device, CRAW:, for RAW:-style uses
     - can even replace CON:/RAW: system-wide, KingCON style
       (experimental - section 16)
@@ -263,6 +264,9 @@
              stopping at the common prefix. Independent of the
              menu: with the menu on, it opens with that match
              already picked. NOTABFIRST undoes it. See section 9.
+
+  NOMENU     No menu on this window (1.3.3). MENU, the default,
+             undoes it. See "The menu" in section 7.
 
   FONTname/size
              Open the window in this font, loading it from disk if
@@ -567,6 +571,9 @@
                       they do for Alt/Ctrl+Left/Right)
     Esc               clear the line
     Return            commit the line
+    Alt+Return        keep the line without running it (1.3.3): it
+                      goes into the history and the prompt is empty
+                      again; Up brings it back
     Up / Down         walk the history (200 entries; the half-typed
                       line is stashed and comes back)
     Ctrl+W            delete the word before the cursor
@@ -597,6 +604,22 @@
   window shows the stock checkerboard ghost cursor instead,
   exactly like CON: and KingCON - even for an iconified or
   borrowed window's session.
+
+  THE MENU (1.3.3). Hold the right mouse button over a CCON: window
+  and the screen bar shows four menus: Project (Iconify, Close),
+  Edit (Copy, Paste, Paste and Run), Prompt (the editor's keys) and
+  View (scrollback). Every item names its key, and picking the item
+  does what the key does - the menu is there to look keys up.
+  RIGHT-AMIGA + I, C and V are real menu shortcuts.
+
+  The menu is on the window while a shell or a line-reading command
+  has it. A program that takes the whole window (Ed, More, anything
+  in raw mode) gets the window without it: Ed shows its own menus
+  as before, and ours is back when it quits. A shell that edits its
+  own line in raw mode (csh) therefore has no menu at its prompt;
+  the RIGHT-AMIGA keys work there all the same. NOMENU (section 5,
+  or L:ccon.cfg) turns the menu off; a borrowed window (WINDOW0x)
+  never gets one.
 
 
 8. AUTOSUGGESTIONS (THE GREY GHOST)
@@ -632,6 +655,11 @@
 
     - one match: completed fully; a directory gets a trailing '/',
       a file a trailing space
+    - a name with a blank or an '=' in it is put in quotes, path
+      and all, so the shell reads it as one word (1.3.3):
+      `type Work:AC<Tab>` gives `type "Work:AC-file memo.pdf" `.
+      A completed drawer leaves its quote open - `cd "Work:My
+      Files/` - and the next Tab goes on inside it
     - several matches: completed to the common prefix, then a MENU
       of candidates opens below the prompt
 
@@ -666,7 +694,10 @@
 
   Relative words complete in the current directory of the shell
   that is reading the window; words with ':' resolve through
-  assigns, volumes and devices.
+  assigns, volumes and devices. Since 1.3.3 that includes DEFER and
+  PATH assigns and devices not started yet (the first Tab binds a
+  DEFER assign or starts the device, as running the command would),
+  and every directory of a multi-directory assign (Assign ADD).
 
   DEVICE NAMES complete too, as long as the word has no '/' or ':'
   in it yet - so `du<Tab>` reaches `DUMP:`. Devices, volumes and
@@ -712,8 +743,8 @@
   a second empty Tab beeps. A word with anything in it, and
   Alt+Tab, complete exactly as before.
 
-  Limits, by design: no quoted words, one menu page (80 candidates;
-  a beep means there are more).
+  Limits, by design: one menu page (80 candidates; a beep means
+  there are more).
 
 
 10. CTRL+R HISTORY SEARCH
@@ -863,6 +894,8 @@
                the clip runs immediately as it lands, LF for Return.
     RAMIGA-C   re-copy the standing highlight.
 
+  All three are in the window's Edit menu too (section 7).
+
   PASTEEXEC (an open option, section 5) makes a window behave like
   RAMIGA+SHIFT+V for EVERY paste, if you want the old behaviour as
   the default rather than the exception.
@@ -884,7 +917,10 @@
 
     Hold Ctrl while you drop and only the icon's drawer lands
     (Volume:dir/); hold Alt and only its name (file, drawer/).
-    The mode covers the whole drop.
+    The mode covers the whole drop. After a Ctrl drop there is no
+    blank (1.3.3), so a file name can be typed straight on; if the
+    drawer needed quotes, the quote is left open for that name -
+    close it yourself.
 
     The path is quoted whenever the shell would mangle it bare
     (spaces, '='), and every icon gets one trailing blank, so
@@ -969,8 +1005,8 @@
 15. ICONIFY
 --------------------------------------------------------------------------
 
-  Press RIGHT-AMIGA + I in any CCON: window and it vanishes to an
-  icon on the Workbench. Double-click the icon and the window comes
+  Press RIGHT-AMIGA + I in any CCON: window (or pick Iconify from
+  its Project menu) and it vanishes to an icon on the Workbench. Double-click the icon and the window comes
   straight back, exactly as you left it - the same scrollback, a
   half-typed command line, the cursor and colours all intact, at the
   size and position it had when it went away (so a window you had
@@ -1161,8 +1197,10 @@
     dropped. Cooked-mode pasting has no such limit - it queues
     line by line (section 12).
   - CSI K under a coloured background erases to black.
-  - Completion: no quoted words, one menu page, no volume-name
-    completion for a bare word.
+  - Completion: one menu page, no volume-name completion for a
+    bare word.
+  - The window menu is there for cooked mode only: a program in
+    raw mode, csh's prompt included, has none (section 7).
   - SMART/SIMPLE and ALT are not implemented.
   - A borrowed window (WINDOW0xADDR) keeps its owner's font; FONT
     only applies to windows CCON: opens itself.

@@ -10,6 +10,43 @@ ROM option table). The renderer, the 4000-line scrollback model,
 the line editor and the scroll keys were already built and
 boot-tested in CTerm 0.1 (commit 71e29b1) — they transplant in.
 
+## 1.3.3b1 (29.12.26): Hexaae's five requests - branch `hexaae-1.3.3`, NOT pushed, NOT on the A1200
+
+Local branch only; a preview for the partner's yes before any push, tag or release.
+Tested in FS-UAE (a1200-32, Workbench 3.2.1, 640x256), never on a real Amiga.
+Menu screenshots: `~/Documents/Releases/CCon/1.3.3b1-preview/`.
+
+- [x] **Alt+Return** keeps the line in the history without running it (dovanilla; ihkey
+  forces Return/Enter under Alt to 13). Nothing is sent, nothing enters the transcript.
+- [x] **Tab on DEFER assigns**: tcresolve hands DLT_LATE, DLT_NONBINDING (PATH) and an
+  unstarted DLT_DEVICE to a throwaway process (`helplock`, diskhelper mode 4) that calls
+  Lock(); bound assigns stay on the fast path. While waiting, helplock refuses
+  ACTION_LOCATE_OBJECT on our own port: a name that leads back to this handler would
+  otherwise deadlock (and then hold the DOS list, so `Assign` hangs too - seen with a
+  build without the guard). Multi-directory assigns list every directory (tcscanmore;
+  the command search's C: uses it too).
+- [x] **Ctrl+drop** ends with no blank and, when quoted, no closing quote (last icon only).
+- [x] **Tab quotes names with spaces**: argq / tcunq / tcwordat / tcbuild, pure, in
+  tests/edargtest.e (102 checks). Drops and the file requester use argq too, so `"` and
+  `*` in a name are escaped (`*"`, `**`).
+- [x] **Window menu** (Project, Edit, Prompt, View) listing the keys; MENU / NOMENU in the
+  open string and L:ccon.cfg. Ours only while the window has no strip, cooked mode, no
+  event reports, no alt screen; picks come through the input chain (IECLASS_MENULIST),
+  the window still has no IDCMP_MENUPICK. menusync runs at rest (READ, DISK_INFO, raw
+  WAIT_CHAR) - NOT in SCREEN_MODE, where it cost 956 -> 9311 us a switch (pkcost).
+- pkcost old vs new, alternated, 6 runs each: no row moved.
+
+Open after this beta:
+- [ ] The real A1200 / a real Amiga: nothing of 1.3.3b1 has run there.
+- [ ] No menu at csh's prompt (raw mode). A menu there needs csh's keys, not ours.
+- [ ] Ctrl+drop was verified with a build that forces the Ctrl mode: synthetic key
+  events do not reach PeekQualifier(). A real Ctrl key held during a drop: by hand.
+- [ ] Esc after a several-match Tab pressed inside a closing quote does not put the
+  eaten quote back.
+- [ ] iconload/fontload helper waits have no port watch like helplock's (a path that
+  leads back to this handler could hang them; not seen).
+- [ ] Alt+Return is fixed, not configurable (no key-config system in CCON yet).
+
 ## 1.3.1b4 (25.10.26): beat the stock CON: in every conbench row
 
 conbench 0.4's three losing rows, fixed (FS-UAE 3.2.1, 68020, 640x256x2; REPS 5

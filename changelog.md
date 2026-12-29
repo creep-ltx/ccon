@@ -11,6 +11,40 @@ Dates are release/build dates. 1.0, 1.1, 1.2, 1.2.1, 1.2.2, 1.2.3,
 
 ---
 
+## [1.3.3b1] — 2026-12-29 (beta)
+
+Five requests, all reported by Hexaae. Checked on Workbench 3.2.1 in
+FS-UAE; not yet on a real Amiga.
+
+- **Alt+Return keeps the line without running it.** The line goes
+  into the history and the prompt is empty again; cursor Up brings it
+  back. As in KingCON.
+- **Tab completion quotes a name that needs it.** `type Work:AC<Tab>`
+  now gives `type "Work:AC-file memo.pdf" ` instead of a name the
+  shell splits at the blank. The quote goes around the whole path. A
+  completed drawer leaves the quote open, and Tab completes inside an
+  open quote. Names with `=`, `"` or `*` are handled too. The menu,
+  NOTABMENU/TABFIRST, Esc and Alt+Tab work as before.
+- **Tab completion on DEFER and PATH assigns**, which used to beep,
+  and on a device whose handler is not started yet. The first Tab
+  binds the DEFER assign or starts the device, as running the command
+  would. A multi-directory assign (`Assign ADD`) now lists every
+  directory, not only the first.
+- **A Ctrl drop adds no blank after the drawer**, so a file name can
+  be typed straight on. If the drawer needs quotes, the quote stays
+  open for the name.
+- **A menu on console windows**: Project (Iconify, Close), Edit (Copy,
+  Paste, Paste and Run), Prompt (the line editor's keys) and View
+  (scrollback). Each item shows its key and does what the key does.
+  The menu is there in cooked mode; Ed and other fullscreen programs
+  get the window without it and show their own menus as before. Not at
+  csh's prompt, which edits in raw mode. `NOMENU` in the open string
+  or in L:ccon.cfg turns it off.
+- Dropped icons and the file requester's pick with a `"` or `*` in the
+  name are now quoted correctly (`*"`, `**`).
+
+---
+
 ## [1.3.2] — 2026-11-27 (tag `ccon-1.3.2`)
 
 The 1.3.2b1 fix below, with the beta suffix dropped.
