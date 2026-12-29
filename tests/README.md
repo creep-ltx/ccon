@@ -262,10 +262,10 @@ scan. The section proves both halves, the bug and the clamp.
 
 ## cfgtest.e - runs on Linux
 
-The 1.2.7 config campaign, now 176 checks over **nineteen procs copied
+The 1.2.7 config campaign, now 182 checks over **nineteen procs copied
 verbatim** from the handler (Audit8 added the 1.2.8 switches: PACE,
 NOINFO/SHOWINFO, DIRECT/NODIRECT/DPFORCE, SCROLLBAR, the TAB*
-family). `syncheck.py` (below) compares the copies with
+family; 1.3.3b1 added MENU/NOMENU). `syncheck.py` (below) compares the copies with
 `ccon-handler.e`, so a drift between the harness and the real code is
 a failure rather than a silent lie - run it after touching any of them.
 
@@ -359,8 +359,11 @@ machine, one build per boot. Build: `ecompile a8test.e a8test`.
 CCON's input handler included - sees real keystrokes. Plain characters
 go through MapANSI (the active keymap); `{tab} {ret} {esc} {bs} {del}
 {up} {down} {left} {right} {space}`, with prefixes `c-` Ctrl, `s-` Shift,
-`a-` Alt, `la-`/`ra-` left/right Amiga (`{c-h}`, `{s-bs}`, `{ra-i}`), and
-`{wN}` waits N ticks. With `wasabi mouse` and `wasabi grab` it drives a
+`a-` Alt, `la-`/`ra-` left/right Amiga (`{c-h}`, `{s-bs}`, `{ra-i}`),
+`{wN}` waits N ticks, and `{+c}`/`{-c}` (also `s`, `a`) send a qualifier
+key's press or release alone - which does NOT reach `PeekQualifier()`,
+so a Ctrl drop cannot be driven this way (test it with a build that
+forces the mode). With `wasabi mouse` and `wasabi grab` it drives a
 checklist on the real machine from Linux:
 `wasabi run 'RAM:ikeys "{s-bs}list sys:c{ret}"'`. Build: `ecompile
 ikeys.e ikeys`.
@@ -413,7 +416,7 @@ NAME.e NAME`, run the Linux ones with `vamos NAME`.
 | `rawdump.e` | Amiga, in the console under test | what a RAW reader gets: sets raw mode, reads byte by byte for N quiet seconds into a file - told CCON's paste (31 whole lines) from csh's cut (csh 0.1b14 fixed it) |
 | `ccsig.e` | Amiga, from a CCON: shell | Audit9 K1/K2/K11/K12: CHANGE_SIGNAL query, set and restore (res2 a port), and Ctrl+C reaching the target after another process wrote (press Ctrl+C when asked) |
 | `ccinfo0.e` | Amiga, from a CCON: shell | audit5 A2: ACTION_DISK_INFO with a NIL InfoData is refused, not written through |
-| `edargtest.e` | Linux | Ctrl+P's argument finder and repeat, the Alt/Ctrl word jumps and deletes (42 checks; Audit8 J20 added the trailing-`*` cases) |
+| `edargtest.e` | Linux | Ctrl+P's argument finder and repeat, the Alt/Ctrl word jumps and deletes, and (1.3.3b1) the quoting behind Tab completion and drops: argq, tcunq, tcwordat, tcbuild (102 checks; Audit8 J20 added the trailing-`*` cases) |
 | `ederasetest.e` | Linux | eraseedit's blip-only fast path is pixel-identical to the old full-row repaint |
 | `fpwtest.e` | Amiga | how fast glyphs can be written into a stock A1200's planes: Text() against three asm shapes |
 | `histdeduptest.e` | Linux | history keeps each command once (newest wins) and walks this console's own commands first |

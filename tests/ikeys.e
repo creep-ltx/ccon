@@ -11,6 +11,8 @@
 ->     e.g. {c-h} {c-bs} {s-tab} {a-tab} {ra-i} {c-a-left}
 ->   {q}    a double quote (the command line cannot carry one)
 ->   {wN}   wait N ticks (50 = 1 s)
+->   {+c} {+s} {+a}   press Ctrl / Shift / Alt and hold it; {-c} ... lets go
+->          (input handlers see it; input.device's PeekQualifier() does not)
 -> Every key is a down and an up event, 2 ticks apart.
 ->
 -> Build: ecompile ikeys.e ikeys
@@ -90,6 +92,23 @@ PROC main()
       i := IF s[j] THEN j + 1 ELSE j
       IF t[0] = "w"
         Delay(Val(t + 1))
+      ELSEIF (t[0] = "+") OR (t[0] = "-")
+        -> {+c} {+s} {+a}: press and HOLD Ctrl / Shift / Alt, {-c} ...
+        -> lets go - for a mouse action that reads the qualifier
+        -> (a Ctrl drop). One event, no release after it.
+        code := IF t[1] = "c" THEN $63 ELSE (IF t[1] = "s" THEN $60 ELSE $64)
+        q := IF t[1] = "c" THEN IEQUALIFIER_CONTROL ELSE (IF t[1] = "s" THEN IEQUALIFIER_LSHIFT ELSE IEQUALIFIER_LALT)
+        ie.nextevent := NIL
+        ie.class := IECLASS_RAWKEY
+        ie.subclass := 0
+        ie.code := IF t[0] = "+" THEN code ELSE (code OR IECODE_UP_PREFIX)
+        ie.qualifier := IF t[0] = "+" THEN q ELSE 0
+        ie.eventaddress := NIL
+        req.command := IND_WRITEEVENT
+        req.data := ie
+        req.length := SIZEOF inputevent
+        DoIO(req)
+        Delay(1)
       ELSE
         q := 0
         LOOP

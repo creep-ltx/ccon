@@ -35,6 +35,7 @@ OBJECT con
   pbackdrop, pinactive, pasteexec, wbpens, deffg, fwptr, plines,
   pjump,                        -> J1 (1.2.8): JUMP=n
   pnoinfo, pscrollbar, ptabmenu, ptabfirst, ptabreq,  -> 1.2.8b2-b6
+  pmenu,                        -> 1.3.3b1: MENU / NOMENU
   pdirect, ppace,               -> 1.2.8b8, b12
   pfontsize, pfontexp,
   pwx, pwy, pww, pwh, pwr, pwb,
@@ -226,6 +227,13 @@ PROC parseopt(tok:PTR TO CHAR)
     curcon.ptabreq := TRUE
   ELSEIF StrCmp(tok, 'NOTABREQ')
     curcon.ptabreq := FALSE
+  -> 1.3.3b1: the window's menu (Iconify, Copy, Paste and the editor's
+  -> keys, for looking up). On by default; NOMENU for a window - or in
+  -> L:ccon.cfg, every window - without one.
+  ELSEIF StrCmp(tok, 'MENU')
+    curcon.pmenu := TRUE
+  ELSEIF StrCmp(tok, 'NOMENU')
+    curcon.pmenu := FALSE
   ELSEIF StrCmp(tok, 'PEN', 3)
     -> PENn: the default text pen (CTerm sends PEN7 with its
     -> ANSI palette, where pen 1 is ANSI red)
@@ -764,6 +772,7 @@ PROC ground()
   cc.ptabmenu := TRUE
   cc.ptabfirst := FALSE
   cc.ptabreq := FALSE
+  cc.pmenu := TRUE              -> 1.3.3b1
   cc.pfontname[0] := 0
   cc.pfontsize := 0
   cc.pfontexp := FALSE
@@ -934,6 +943,11 @@ PROC main()
   checkn('TABREQ', cc.ptabreq, TRUE)
   opt('NOTABREQ')
   checkn('NOTABREQ', cc.ptabreq, FALSE)
+  checkn('the window menu is on by default', cc.pmenu, TRUE)   -> 1.3.3b1
+  opt('NOMENU')
+  checkn('NOMENU', cc.pmenu, FALSE)
+  opt('menu')
+  checkn('MENU (any case)', cc.pmenu, TRUE)
 
   WriteF('--- C: comments, trimming, blanks ---\n')
   ground()

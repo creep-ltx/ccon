@@ -85,7 +85,10 @@ MODULE 'intuition/intuition','intuition/intuitionbase',
        -> 1.2.8b7: PeekQualifier for the Ctrl/Alt drop modes - the
        -> AppMessage carries no qualifier of its own. Base = the
        -> input.device we already hold open (ihreq.device).
-       'input'
+       'input',
+       -> 1.3.3b1: gadtools.library for the window menu - in ROM, so
+       -> OpenLibrary is exec only; opened with the first menu (menumake)
+       'gadtools','libraries/gadtools'
 
 CONST MARGIN=0,        -> v1.1b43: was 4 - stock CON: has no inset at
                         -> all, text sits flush against the border;
@@ -142,7 +145,7 @@ CONST MARGIN=0,        -> v1.1b43: was 4 - stock CON: has no inset at
                         -> clamped to 255 (gridcalc), rows is not - a
                         -> window taller than DFROWS rows just runs the
                         -> legacy immediate path (dfstart declines)
-      FXCONSIZE=4328,   -> 1.2.8b9: SIZEOF console as engine/con.h has it
+      FXCONSIZE=4340,   -> 1.2.8b9: SIZEOF console as engine/con.h has it
       WOBSZ=16384,      -> S5 write-behind buffer, bytes per console.
                         -> (1.2.8b9: 4096 -> 16384, so a paced flush
                         -> can pool several screens of a burst)
@@ -573,6 +576,12 @@ OBJECT console
   cursdefer                     -> 1.3.1b4: the raw-mode cursor is not drawn
                                 -> yet (a mode switch defers it; blipnow
                                 -> draws it at rest, like the cooked blip)
+  pmenu                         -> 1.3.3b1: MENU (default) / NOMENU
+  mnstrip                       -> 1.3.3b1: OUR menu strip for this window
+                                -> (NIL = none made). It is ON the window
+                                -> only while win.menustrip equals it -
+                                -> never assume, always compare (menusync)
+  mnvi                          -> 1.3.3b1: its VisualInfo
   altowner                      -> 1.3.1b2 (Audit9 K17): the writer that
                                 -> entered the alternate screen (?47h); only
                                 -> ITS close restores the transcript
@@ -704,7 +713,9 @@ DEF iconser=0,                  -> 1.3.1b2 (Audit9 K27): AppIcon ids
     -> caller blocks on Wait(fhsig) before returning, so the mode can
     -> never be read by the wrong errand.
     fhmode=0,                   -> 0 = load a font, 1 = load an icon,
-                                -> 2 = open the RTG library (1.2.8b8)
+                                -> 2 = open the RTG library (1.2.8b8),
+                                -> 3 = screennotify, 4 = Lock (1.3.3b1)
+    fhlock=0,                   -> 1.3.3b1: errand 4's answer, a BPTR
     rtgtried=FALSE,             -> 1.2.8b8: rtgload ran (once is enough)
     -> 1.2.8b9: screennotify.library (Stefan Becker's; KingCON's
     -> AddWorkbenchClient shape): the Workbench screen may close and
@@ -1415,6 +1426,10 @@ PROC killhandler()
     DeleteMsgPort(ihport)
     ihport := NIL
   ENDIF
+  IF gadtoolsbase               -> 1.3.3b1 (every strip went with its
+    CloseLibrary(gadtoolsbase)  -> window: no console is left here)
+    gadtoolsbase := NIL
+  ENDIF
   IF keymapbase
     CloseLibrary(keymapbase)
     keymapbase := NIL
@@ -1975,6 +1990,7 @@ PROC dopkt(pkt:PTR TO dospacket)
                                 -> queues the report before the read
                                 -> looks (the instant-page handshake)
     ensurewin()                 -> an AUTO window appears on read too
+    IF curcon.pmenu THEN menusync()   -> 1.3.3b1: a few compares
     -> 1.3.1b2 (Audit9 K9): no window, none coming (the AUTO open failed),
     -> not iconified and not waiting for the Workbench: no key or EOF can
     -> ever answer this read - fail it, as a write already fails
@@ -2024,6 +2040,12 @@ PROC dopkt(pkt:PTR TO dospacket)
       IF c.jsync >= 4 THEN c.jeff := Max(1, c.rows - 1)
     ENDIF
     ensurewin()
+    -> 1.3.3b1: a raw client parked on a key (More) is at rest as much
+    -> as one in a READ - our menu comes off here too. (The polls the C
+    -> engine answered above never get this far.)
+    IF curcon.rawmode
+      IF curcon.mnstrip THEN menusync()
+    ENDIF
     -> arg1 = timeout in MICROseconds (AROS-verified): input queued =
     -> DOSTRUE now; timeout 0 = DOSFALSE now; else park the packet and
     -> let timer.device answer (input arrival wakes all waiters)
@@ -2080,6 +2102,11 @@ PROC dopkt(pkt:PTR TO dospacket)
       curcon.evmask := 0
       setidcmp()                -> and MOUSEBUTTONS comes back
     ENDIF
+    -> 1.3.3b1: NOT menusync() here. Taking the strip off and putting
+    -> it back cost a mode switch ten times its price (pkcost, FS-UAE
+    -> 3.2.1: 956 -> 9311 us a pair) - csh switches at every prompt, and
+    -> conbench's mode-switch row is this packet. The strip follows at
+    -> the next READ or DISK_INFO (menusync's note).
     ReplyPkt(pkt, DOSTRUE, 0)
   CASE ACTION_CHANGE_SIGNAL
     -> 1.3.1b2 (Audit9 K11): arg1 is the handle's fh_Arg1 - our console
@@ -2165,6 +2192,9 @@ PROC dopkt(pkt:PTR TO dospacket)
                                 -> its Ctrl+Z signal only when it sees this
                                 -> (1.3.0 would retitle the window with it)
     id.volumenode := curcon.win
+    -> 1.3.3b1: this is how a client learns the window (Ed, before it
+    -> hangs its own menu strip there): a raw one finds ours gone
+    IF curcon.pmenu THEN menusync()
     ReplyPkt(pkt, DOSTRUE, 0)
   CASE ACTION_SEEK
     -> Seek on a console fails-with-style: -1 result, reason in res2
@@ -2819,6 +2849,13 @@ PROC parseopt(tok:PTR TO CHAR)
     curcon.ptabreq := TRUE
   ELSEIF StrCmp(tok, 'NOTABREQ')
     curcon.ptabreq := FALSE
+  -> 1.3.3b1: the window's menu (Iconify, Copy, Paste and the editor's
+  -> keys, for looking up). On by default; NOMENU for a window - or in
+  -> L:ccon.cfg, every window - without one.
+  ELSEIF StrCmp(tok, 'MENU')
+    curcon.pmenu := TRUE
+  ELSEIF StrCmp(tok, 'NOMENU')
+    curcon.pmenu := FALSE
   ELSEIF StrCmp(tok, 'PEN', 3)
     -> PENn: the default text pen (CTerm sends PEN7 with its
     -> ANSI palette, where pen 1 is ANSI red)
@@ -3062,6 +3099,7 @@ PROC parsecon(bname)
   curcon.ptabmenu := TRUE              -> 1.2.8b4: the menu, and Tab stops
   curcon.ptabfirst := FALSE            -> at the common prefix - as shipped
   curcon.ptabreq := FALSE              -> 1.2.8b6: no requester
+  curcon.pmenu := TRUE                 -> 1.3.3b1: the window menu
   curcon.pfontname[0] := 0             -> open like everything else
   curcon.pfontsize := 0
   curcon.pfontexp := FALSE
@@ -3372,6 +3410,8 @@ PROC diskhelper()
     IF iconbase THEN fhdo := GetDiskObject(fhpath)
   ELSEIF fhmode = 3
     snbase := OpenLibrary('screennotify.library', 1)  -> 1.2.8b9
+  ELSEIF fhmode = 4
+    fhlock := Lock(fhpath, SHARED_LOCK)               -> 1.3.3b1
   ELSEIF fhmode = 2
     -> 1.2.8b8: P96's own API first - a P96 install need not carry the
     -> CyberGraphX emulation library (the A1200 rig has none)
@@ -3721,7 +3761,7 @@ ENDPROC TRUE
 -> arm): settle output, the accept bundle, insert whole, one paint.
 -> A raw-mode window gets the bytes on its input queue instead.
 PROC ardone(msigs)
-  DEF pb[620]:ARRAY OF CHAR, n, i, p, needq, c:PTR TO console, k
+  DEF pb[620]:ARRAY OF CHAR, p, c:PTR TO console, k
   -> Audit8 J2: Wait() clears the signals it returns, so the helper's
   -> signal is usually in msigs and no longer in SetSignal's answer
   IF ((msigs OR SetSignal(0, 0)) AND arsig) = 0 THEN RETURN
@@ -3733,27 +3773,8 @@ PROC ardone(msigs)
   IF conok(c) = FALSE THEN RETURN      -> the window did not wait
   IF c.win = NIL THEN RETURN           -> iconified meanwhile
   curcon := c
-  n := StrLen(arpath)
-  needq := FALSE
-  FOR i := 0 TO n - 1
-    IF (arpath[i] = 32) OR (arpath[i] = "=") THEN needq := TRUE
-  ENDFOR
-  p := 0
-  IF needq
-    pb[p] := 34
-    p++
-  ENDIF
-  FOR i := 0 TO n - 1
-    pb[p] := arpath[i]
-    p++
-  ENDFOR
-  IF needq
-    pb[p] := 34
-    p++
-  ENDIF
-  pb[p] := 32
-  p++
-  pb[p] := 0
+  p := argq(arpath, StrLen(arpath), pb, 618, FALSE, 3)   -> 1.3.3b1
+  IF p = 0 THEN RETURN
   flushout(curcon)
   acceptreset()
   IF curcon.rawmode
@@ -3916,7 +3937,7 @@ PROC dodrop(am:PTR TO appmessage)
   IF curcon.rawmode
     total := 0
     FOR i := 0 TO am.numargs - 1
-      total := total + dropbuild(wa[i], pb, mode)
+      total := total + dropbuild(wa[i], pb, mode, i = (am.numargs - 1))
     ENDFOR
     IF total = 0 THEN RETURN    -> nothing resolved, nothing owed
     IF inqroom(total) = FALSE
@@ -3926,7 +3947,7 @@ PROC dodrop(am:PTR TO appmessage)
                                 -> forever - honest whole-or-nothing,
                                 -> not a retryable condition)
     FOR i := 0 TO am.numargs - 1
-      n := dropbuild(wa[i], pb, mode)
+      n := dropbuild(wa[i], pb, mode, i = (am.numargs - 1))
       IF n > 0
         IF inqroom(n)           -> the belt (see above)
           FOR k := 0 TO n - 1 DO enqueue(pb[k])
@@ -3937,7 +3958,7 @@ PROC dodrop(am:PTR TO appmessage)
   ELSE
     all := TRUE
     FOR i := 0 TO am.numargs - 1
-      n := dropbuild(wa[i], pb, mode)
+      n := dropbuild(wa[i], pb, mode, i = (am.numargs - 1))
       IF n > 0
         IF pasteinsert(pb, n) = FALSE THEN all := FALSE
       ENDIF
@@ -3957,9 +3978,9 @@ ENDPROC
 -> file, the path still inserts). Insertion is dodrop's - audit5 A11
 -> made the DROP the whole-or-nothing unit, so the caller needs every
 -> argument's length BEFORE the first byte lands anywhere.
-PROC dropbuild(wa:PTR TO wbarg, pb:PTR TO CHAR, mode)
-  DEF tb[560]:ARRAY OF CHAR, p, n, i, isdir, pn,
-      fl:PTR TO filelock, ol, needq
+PROC dropbuild(wa:PTR TO wbarg, pb:PTR TO CHAR, mode, last)
+  DEF tb[560]:ARRAY OF CHAR, n, i, isdir, pn,
+      fl:PTR TO filelock, ol
   IF wa.lock = 0 THEN RETURN 0  -> no lock, no path (left-out volumes)
   IF lockpath(wa.lock, tb, 548) = FALSE THEN RETURN 0
   n := StrLen(tb)
@@ -4001,27 +4022,13 @@ PROC dropbuild(wa:PTR TO wbarg, pb:PTR TO CHAR, mode)
     n := n - pn
     tb[n] := 0
   ENDIF
-  needq := FALSE                -> the shell eats unquoted '=' (the
-  FOR i := 0 TO n - 1           -> four-blind-boots lesson) and splits
-    IF (tb[i] = 32) OR (tb[i] = "=") THEN needq := TRUE  -> on blanks
-  ENDFOR
-  p := 0
-  IF needq
-    pb[p] := 34
-    p++
-  ENDIF
-  FOR i := 0 TO n - 1
-    pb[p] := tb[i]
-    p++
-  ENDFOR
-  IF needq
-    pb[p] := 34
-    p++
-  ENDIF
-  pb[p] := 32                   -> the separating blank
-  p++
-  pb[p] := 0
-ENDPROC p
+  -> the shell eats unquoted '=' (the four-blind-boots lesson) and
+  -> splits on blanks: argq quotes those, and ends with the separating
+  -> blank. 1.3.3b1 (reported by Hexaae): a Ctrl drop is a drawer to
+  -> type a file name after, so the LAST one of the drop gets no blank,
+  -> and no closing quote when it is quoted - the name goes on inside.
+  -> (Earlier ones of the same drop are whole arguments, as before.)
+ENDPROC argq(tb, n, pb, 618, FALSE, IF (mode = 1) AND last THEN 0 ELSE 3)
 
 -> full path of a LOCK, packet-level (fscall - the no-DOS rule bars
 -> NameFromLock; this is the same plumbing tab completion trusts).
@@ -4107,7 +4114,10 @@ PROC doiconify()
   -> window pointer (A1200, 25.10.26: a plain raw test refused iconify
   -> at every csh prompt). The tells: a menu strip (Ed) or the
   -> alternate screen (More).
-  IF (curcon.win.menustrip <> NIL) OR curcon.altvalid
+  -> 1.3.3b1: a strip that is not OURS - our own menu goes and comes
+  -> back with the window (hidewin, reopenwin).
+  IF ((curcon.win.menustrip <> NIL) AND (curcon.win.menustrip <> curcon.mnstrip)) OR
+     curcon.altvalid
     DisplayBeep(NIL)
     RETURN
   ENDIF
@@ -4153,6 +4163,7 @@ ENDPROC
 -> sizing gadget and is exactly this wide). gridcalc reads
 -> win.borderright, so the column count follows by itself.
 -> Returns the first gadget for WA_GADGETS, or NIL = no scrollbar.
+CONST IHMENU=$7F                -> 1.3.3b1: ihev.cls of a pick from OUR menu
 CONST VSB_SIZE=174              -> 3 gadgets (44) + PropInfo (22) + Image (20)
 -> the seven sysiclass names, spelled out: importing the whole of
 -> 'intuition/imageclass' for them breaks the build three hundred
@@ -4462,6 +4473,7 @@ PROC hidewin()
     curcon.appwin := NIL
   ENDIF
   vsfree()                      -> 1.2.8b5: gadgets out BEFORE the window
+  menufree()                    -> 1.3.3b1: and our menu strip
   winptrpark(curcon)              -> 1.3.1b2 (Audit9 K4)
   CloseWindow(curcon.win)
   curcon.win := NIL
@@ -4561,6 +4573,7 @@ PROC reopenwin()
      WA_MINWIDTH, 160, WA_MINHEIGHT, curcon.vsminh,
      WA_MAXWIDTH, -1, WA_MAXHEIGHT, -1,
      WA_IDCMP, idc,
+     WA_NEWLOOKMENUS, TRUE,       -> 1.3.3b1: see openwin
      IF vg THEN WA_GADGETS ELSE TAG_IGNORE, vg,
      TAG_DONE, NIL])
   IF curcon.win = NIL THEN vsfree()      -> while the screen is still held
@@ -4701,6 +4714,7 @@ PROC reopenwin()
   ENDIF
   setidcmp()
   ReportMouse(TRUE, curcon.win)
+  menusync()                    -> 1.3.3b1: a strip for THIS screen
   curcon.armed := TRUE
 ENDPROC
 
@@ -4792,6 +4806,10 @@ PROC openwin()
        WA_MINWIDTH, 160, WA_MINHEIGHT, curcon.vsminh,
        WA_MAXWIDTH, -1, WA_MAXHEIGHT, -1,
        WA_IDCMP, idc,
+       WA_NEWLOOKMENUS, TRUE,    -> 1.3.3b1: as the stock 3.2.1 CON:
+                                 -> window has it (measured) - our own
+                                 -> strip and Ed's both draw in the
+                                 -> system's menu colours
        IF vg THEN WA_GADGETS ELSE TAG_IGNORE, vg,
        TAG_DONE, NIL])
     IF curcon.win = NIL THEN vsfree()   -> while the screen is still held
@@ -5080,6 +5098,7 @@ PROC openwin()
   setidcmp()                    -> selection's MOUSEBUTTONS joins the
   ReportMouse(TRUE, curcon.win)        -> set (evmask is 0 here) and motion
                                 -> events exist when a drag asks
+  menusync()                    -> 1.3.3b1: the window menu
   -> armed last: the chain handler takes nothing until the per-window
   -> state above is fully rebuilt (conbywin checks this flag)
   curcon.armed := TRUE
@@ -5165,6 +5184,7 @@ PROC closewin()
     ModifyIDCMP(curcon.win, curcon.oldidcmp)  -> owner had it
   ELSE
     vsfree()                    -> 1.2.8b5: gadgets out BEFORE the window
+    menufree()                  -> 1.3.3b1: and our menu strip
     CloseWindow(curcon.win)
   ENDIF
   curcon.win := NIL
@@ -8869,7 +8889,218 @@ ENDPROC
 -> only reachable in the ihon=FALSE fallback, where MENUPICK is
 -> still in the IDCMP set and picks stay deliberately swallowed -
 -> the boot-proven 0.8 shape.
+-> 1.3.3b1: with a menu of our own, a pick from it arrives here
+-> too (the fallback has no chain to judge it in, so it is judged now).
 PROC domenupick(code, qual, ia, secs, mics)
+  IF curcon.win = NIL THEN RETURN
+  IF curcon.mnstrip = NIL THEN RETURN
+  IF curcon.win.menustrip <> curcon.mnstrip THEN RETURN
+  domenu(code AND $FFFF, qual)
+ENDPROC
+
+-> ---------- 1.3.3b1: the window menu ----------
+-> Asked for by Hexaae: a menu that shows what the window can do and
+-> on which key, as other Amiga programs have. The stock 3.2.1 Shell
+-> window has none to copy (measured: no strip), so it follows the
+-> Style Guide's Project / Edit and adds the two things this console
+-> has more of than keys anyone could guess: the line editor (Prompt)
+-> and the scrollback (View).
+->
+-> WHOSE MENU IS IT. The window's menu strip is one pointer, and a
+-> fullscreen client hangs its own there: Ed takes the window from
+-> ACTION_DISK_INFO and calls SetMenuStrip itself. So:
+-> - our strip is on the window only while the console is cooked, no
+->   client has asked for raw events (evmask) and the alternate screen
+->   is not up. A raw client's keys are its own - csh's prompt
+->   included, which edits in raw mode: no menu there, RA+I/C/V work
+->   through ihkey as they always did;
+-> - menusync is the only place that puts it on or takes it off, and
+->   it never touches a strip that is not ours: it sets ours only when
+->   the window has NONE, and clears only when the window has OURS;
+-> - it runs at REST, not at the mode switch itself (ClearMenuStrip +
+->   SetMenuStrip cost 8 ms a pair on an emulated 020, and programs
+->   switch modes far more often than anyone opens a menu): at every
+->   READ, at a raw client's WAIT_CHAR that has to wait (More), and at
+->   ACTION_DISK_INFO - the packet a client must send to learn the
+->   window before it can hang a strip there. All are answered after
+->   the sync, with the client still waiting on us.
+->   Between a switch to raw and the next of those our strip is still
+->   up; RA+I/C/V then arrive as picks and do what they always did;
+-> - a client that sets its strip over ours all the same loses
+->   nothing and breaks nothing: ours is memory we still hold, we do
+->   not touch theirs, and ours is back after theirs is cleared;
+-> - a pick is ours only if our strip was on the window when Intuition
+->   made the event (ihchain), so a number meant for Ed's strip is
+->   never looked up in ours.
+-> The window opens WITHOUT IDCMP_MENUPICK as before (openwin): picks
+-> come down the input chain, ours and Ed's alike.
+->
+-> RIGHT AMIGA KEYS. An item with a shortcut makes Intuition turn that
+-> key into a pick before the chain sees it: RA+I, RA+C and RA+V
+-> arrive here while our strip is on, and in ihkey while it is not.
+-> Shift+RA+V is the same item (Intuition ignores Shift), told apart
+-> by the pick's qualifier. The other items show the editor's keys as
+-> text (NM_COMMANDSTRING, as Ed's own menus do) and, picked, do what
+-> the key does.
+->
+-> An item's userdata says what it does: MNA_KEY + a vanilla code,
+-> MNA_RAW + a raw key code, either with MNQ_ qualifiers, or one of
+-> the MN_ actions.
+CONST MNA_KEY=$10000, MNA_RAW=$20000,
+      MNQ_SHIFT=$100, MNQ_ALT=$200, MNQ_CTRL=$400,
+      MN_ICONIFY=1, MN_CLOSE=2, MN_COPY=3, MN_PASTE=4, MN_PASTERUN=5,
+      MN_FIND=6,
+      MNMAX=32                  -> NewMenu entries, the table's with room
+
+-> build this window's strip (once per window: hidewin and closewin
+-> free it, a reopened window gets one laid out for ITS screen).
+-> Failure - no gadtools, no memory - is no menu, and not asked again.
+PROC menumake()
+  DEF nm[MNMAX]:ARRAY OF newmenu, m:PTR TO newmenu, t:PTR TO LONG,
+      i, ty, ks:PTR TO CHAR
+  IF gadtoolsbase = NIL THEN gadtoolsbase := OpenLibrary('gadtools.library', 39)
+  IF gadtoolsbase = NIL
+    curcon.pmenu := FALSE
+    RETURN
+  ENDIF
+  t := [NM_TITLE, 'Project', NIL, 0,
+        NM_ITEM, 'Iconify', 'I', MN_ICONIFY,
+        NM_ITEM, NM_BARLABEL, NIL, 0,
+        NM_ITEM, 'Close', NIL, MN_CLOSE,
+        NM_TITLE, 'Edit', NIL, 0,
+        NM_ITEM, 'Copy', 'C', MN_COPY,
+        NM_ITEM, 'Paste', 'V', MN_PASTE,
+        NM_ITEM, 'Paste and Run  ', 'Shift Amiga V', MN_PASTERUN,
+        NM_TITLE, 'Prompt', NIL, 0,
+        NM_ITEM, 'Complete Name', 'Tab', MNA_RAW OR $42,
+        NM_ITEM, 'Complete Command', 'Alt Tab', MNA_RAW OR MNQ_ALT OR $42,
+        NM_ITEM, 'Repeat Argument', 'Ctrl P', MNA_KEY OR 16,
+        NM_ITEM, NM_BARLABEL, NIL, 0,
+        NM_ITEM, 'Search History...', 'Ctrl R', MNA_KEY OR 18,
+        NM_ITEM, 'Keep, Do Not Run', 'Alt Return', MNA_KEY OR MNQ_ALT OR 13,
+        NM_ITEM, NM_BARLABEL, NIL, 0,
+        NM_ITEM, 'Erase to Start', 'Shift Backspace', MNA_KEY OR MNQ_SHIFT OR 8,
+        NM_ITEM, 'Erase to End', 'Shift Del', MNA_KEY OR MNQ_SHIFT OR 127,
+        NM_ITEM, 'Erase Line', 'Esc', MNA_KEY OR 27,
+        NM_TITLE, 'View', NIL, 0,
+        NM_ITEM, 'Page Up', 'Shift Up', MNA_RAW OR MNQ_SHIFT OR RK_UP,
+        NM_ITEM, 'Page Down', 'Shift Down', MNA_RAW OR MNQ_SHIFT OR RK_DOWN,
+        NM_ITEM, 'Line Up', 'Ctrl Up', MNA_RAW OR MNQ_CTRL OR RK_UP,
+        NM_ITEM, 'Line Down', 'Ctrl Down', MNA_RAW OR MNQ_CTRL OR RK_DOWN,
+        NM_ITEM, NM_BARLABEL, NIL, 0,
+        NM_ITEM, 'Find...', 'Ctrl R', MN_FIND,
+        NM_ITEM, 'Clear Window', 'Ctrl L', MNA_KEY OR 12,
+        NM_END, NIL, NIL, 0]
+  i := 0
+  REPEAT
+    m := nm[i]
+    ty := t[0]
+    ks := t[2]
+    m.type := ty
+    m.label := t[1]
+    m.commkey := ks
+    m.flags := 0
+    -> more than one character is not an Intuition shortcut: text
+    IF ks
+      IF ks[1] THEN m.flags := NM_COMMANDSTRING
+    ENDIF
+    -> no close gadget (a Shell without CLOSE) = nothing to close with
+    IF (t[3] = MN_CLOSE) AND (curcon.closegad = FALSE) THEN m.flags := NM_ITEMDISABLED
+    m.mutualexclude := 0
+    m.userdata := t[3]
+    t := t + 16
+    i++
+  UNTIL (ty = NM_END) OR (i >= MNMAX)
+  IF ty <> NM_END THEN RETURN   -> the table outgrew MNMAX: no menu
+  curcon.mnvi := GetVisualInfoA(curcon.win.wscreen, NIL)
+  IF curcon.mnvi THEN curcon.mnstrip := CreateMenusA(nm, NIL)
+  IF curcon.mnstrip
+    IF LayoutMenusA(curcon.mnstrip, curcon.mnvi, [GTMN_NEWLOOKMENUS, TRUE, TAG_DONE, NIL]) = FALSE
+      FreeMenus(curcon.mnstrip)
+      curcon.mnstrip := NIL
+    ENDIF
+  ENDIF
+  IF curcon.mnstrip = NIL
+    IF curcon.mnvi THEN FreeVisualInfo(curcon.mnvi)
+    curcon.mnvi := NIL
+    curcon.pmenu := FALSE
+  ENDIF
+ENDPROC
+
+-> put our strip on the window or take it off, as the console's state
+-> wants - the rules are in the note above. Cheap when nothing is to
+-> do, which is nearly always: it runs at every READ.
+PROC menusync()
+  IF curcon.win = NIL THEN RETURN
+  IF curcon.fwin THEN RETURN    -> a borrowed frame is its owner's
+  IF curcon.pmenu AND (curcon.rawmode = FALSE) AND (curcon.evmask = 0) AND
+     (curcon.altvalid = FALSE)
+    IF curcon.win.menustrip THEN RETURN  -> ours is on - or somebody's is
+    IF curcon.mnstrip = NIL THEN menumake()
+    IF curcon.mnstrip THEN SetMenuStrip(curcon.win, curcon.mnstrip)
+  ELSEIF curcon.mnstrip
+    IF curcon.win.menustrip = curcon.mnstrip THEN ClearMenuStrip(curcon.win)
+  ENDIF
+ENDPROC
+
+-> the window is about to close: our strip off it (if it is on) and
+-> freed. A strip that is not ours stays where its owner put it.
+PROC menufree()
+  IF curcon.mnstrip = NIL THEN RETURN
+  IF curcon.win
+    IF curcon.win.menustrip = curcon.mnstrip THEN ClearMenuStrip(curcon.win)
+  ENDIF
+  FreeMenus(curcon.mnstrip)
+  curcon.mnstrip := NIL
+  IF curcon.mnvi THEN FreeVisualInfo(curcon.mnvi)
+  curcon.mnvi := NIL
+ENDPROC
+
+-> one pick (and the picks chained to it by a drag-select). The window
+-> is NEVER closed from here: Iconify and Close only raise the flags
+-> the main loop acts on after its drains (iconreq, doclosew's
+-> closereq), the rule every other close already follows.
+PROC domenu(code, qual)
+  DEF it:PTR TO menuitem, id, n=0, q, k
+  WHILE (code <> MENUNULL) AND (n < 16)
+    IF curcon.win = NIL THEN RETURN
+    IF curcon.mnstrip = NIL THEN RETURN
+    it := ItemAddress(curcon.mnstrip, code)
+    IF it = NIL THEN RETURN
+    code := it.nextselect AND $FFFF
+    id := Long(it + SIZEOF menuitem)    -> GTMENUITEM_USERDATA
+    n++
+    q := 0
+    IF id AND MNQ_SHIFT THEN q := q OR IEQUALIFIER_LSHIFT
+    IF id AND MNQ_ALT THEN q := q OR IEQUALIFIER_LALT
+    IF id AND MNQ_CTRL THEN q := q OR IEQUALIFIER_CONTROL
+    k := id AND $FF
+    IF id AND MNA_RAW
+      clearsel()                -> as a typed key would (ihkey)
+      dorawkey(k, q)
+    ELSEIF id AND MNA_KEY
+      clearsel()
+      dovanilla(k, q)
+    ELSEIF id = MN_ICONIFY
+      curcon.iconreq := TRUE
+    ELSEIF id = MN_CLOSE
+      doclosew()
+    ELSEIF id = MN_COPY
+      IF curcon.sello >= 0 THEN selcopy()
+    ELSEIF id = MN_PASTE
+      -> Shift+RA+V lands on this item too: paste and run every line
+      dopaste(qual AND (IEQUALIFIER_LSHIFT OR IEQUALIFIER_RSHIFT))
+    ELSEIF id = MN_PASTERUN
+      dopaste(TRUE)
+    ELSEIF id = MN_FIND
+      -> the scrollback search starts from a scrolled view (Ctrl+R at
+      -> the live prompt is the history search): step back one line
+      -> if need be. Nothing to scroll into = nothing to find.
+      clearsel()
+      IF curcon.viewoff = 0 THEN scrollview(1)
+      IF curcon.viewoff > 0 THEN dovanilla(18, 0) ELSE DisplayBeep(NIL)
+    ENDIF
+  ENDWHILE
 ENDPROC
 
 PROC erasebelow()
@@ -10763,6 +10994,131 @@ PROC edkillto(s:PTR TO CHAR, l, from, upto)
   ENDFOR
 ENDPROC l - (upto - from)
 
+-> ---------- 1.3.3b1: quoting, in one place ----------
+-> Three places write an argument into the line for the shell to read
+-> - a dropped icon, the file requester's pick, and now Tab completion
+-> - and each spelled the rule out for itself. The rule: an argument
+-> with a blank or '=' in it (the shell splits on one and eats the
+-> other) goes inside quotes; so does one holding a quote. Inside
+-> quotes the shell's escape is '*', so '"' and '*' are written '*"'
+-> and '**' there (edlastarg reads the same rule back).
+-> src[0..n) is the argument as it IS; out gets it as it is TYPED.
+-> force = quote it anyway (the user began the word with a quote).
+-> close bit 0 = write the closing quote, bit 1 = a blank after it;
+-> without bit 0 the quote stays open for typing on (a drawer).
+-> Returns the length written, 0 = it does not fit in cap.
+-> All four procs here are pure - tests/edargtest.e runs them.
+PROC argq(src:PTR TO CHAR, n, out:PTR TO CHAR, cap, force, close)
+  DEF i, p, needq, c
+  needq := force
+  FOR i := 0 TO n - 1
+    c := src[i]
+    IF (c = 32) OR (c = "=") OR (c = 34) THEN needq := TRUE
+  ENDFOR
+  p := 0
+  IF needq
+    out[p] := 34
+    p++
+  ENDIF
+  FOR i := 0 TO n - 1
+    IF (p + 5) > cap THEN RETURN 0
+    c := src[i]
+    IF needq
+      IF (c = 34) OR (c = "*")
+        out[p] := "*"
+        p++
+      ENDIF
+    ENDIF
+    out[p] := c
+    p++
+  ENDFOR
+  IF (p + 3) > cap THEN RETURN 0
+  IF needq
+    IF close AND 1
+      out[p] := 34
+      p++
+    ENDIF
+  ENDIF
+  IF close AND 2
+    out[p] := 32
+    p++
+  ENDIF
+  out[p] := 0
+ENDPROC p
+
+-> the other direction: a word as typed -> what the shell will make of
+-> it. Quotes switch quoting on and off and vanish; inside them '*'
+-> hands over the next character. A '*' that ends the text stays (the
+-> user is still typing). Returns the length, -1 = longer than cap.
+PROC tcunq(src:PTR TO CHAR, n, out:PTR TO CHAR, cap)
+  DEF i, p, inq, c, esc
+  i := 0
+  p := 0
+  inq := FALSE
+  WHILE i < n
+    c := src[i]
+    esc := FALSE
+    IF inq
+      IF (c = "*") AND ((i + 1) < n) THEN esc := TRUE
+    ENDIF
+    IF esc
+      i++
+      c := src[i]
+    ENDIF
+    IF (c = 34) AND (esc = FALSE)
+      inq := (inq = FALSE)
+    ELSE
+      IF p >= cap THEN RETURN -1
+      out[p] := c
+      p++
+    ENDIF
+    i++
+  ENDWHILE
+  out[p] := 0
+ENDPROC p
+
+-> where the word under the cursor begins, by the shell's own rules
+-> (edlastarg): a blank inside quotes does not end a word. The cursor
+-> after a blank outside quotes stands in an EMPTY word. Second value:
+-> the word's quote is still open at the cursor.
+PROC tcwordat(s:PTR TO CHAR, cpos)
+  DEF st, en, open
+  st, en, open := edlastarg(s, cpos)
+  IF st < 0 THEN RETURN cpos, FALSE
+  IF en < cpos THEN RETURN cpos, FALSE
+ENDPROC st, open
+
+-> a completed word, whole: the drawer part of `stem` (the word as
+-> typed, sl bytes, quotes and all) + the candidate name[0..nl) + sfx
+-> ('/' or ':' when there is more to type, 0 when not), quoted as argq
+-> decides - always when the user had begun with a quote. Completion
+-> rewrites the WHOLE word because the opening quote goes in front of
+-> the drawer part: "Work:My Files/Read me", not Work:My Files/"Read me".
+-> Returns the length in out, 0 = no fit.
+PROC tcbuild(stem:PTR TO CHAR, sl, name:PTR TO CHAR, nl, sfx, close,
+             out:PTR TO CHAR, cap)
+  DEF lg[420]:ARRAY OF CHAR, n, i, cut, force
+  n := tcunq(stem, sl, lg, 300)
+  IF n < 0 THEN RETURN 0
+  cut := 0
+  FOR i := 0 TO n - 1
+    IF (lg[i] = "/") OR (lg[i] = ":") THEN cut := i + 1
+  ENDFOR
+  IF (cut + nl) > 416 THEN RETURN 0
+  FOR i := 0 TO nl - 1
+    lg[cut + i] := name[i]
+  ENDFOR
+  n := cut + nl
+  IF sfx
+    lg[n] := sfx
+    n++
+  ENDIF
+  force := FALSE
+  IF sl > 0
+    IF stem[0] = 34 THEN force := TRUE
+  ENDIF
+ENDPROC argq(lg, n, out, cap, force, close)
+
 PROC dovanilla(code, qual)
   DEF s:PTR TO CHAR, l, j, k
   flushout(curcon)              -> S5: the transcript lands before the
@@ -10881,7 +11237,24 @@ PROC dovanilla(code, qual)
   ENDIF
   s := curcon.ebuf
   l := StrLen(curcon.ebuf)
-  IF code = 13
+  IF (code = 13) AND (qual AND (IEQUALIFIER_LALT OR IEQUALIFIER_RALT))
+    -> 1.3.3b1 (reported by Hexaae), KingCON's Alt+Return: the line
+    -> goes into the history and is NOT run - for a command to come back
+    -> to. Nothing reaches the reader and nothing is written to the
+    -> transcript: the prompt simply stands empty again, so the line
+    -> cannot look as if it ran; cursor Up brings it back. An empty
+    -> line stores nothing. A queued paste keeps waiting for a real
+    -> Return (pastepull is the commit's). After a Ctrl+R search this
+    -> stores the match (srexit above kept it); with the Tab menu open
+    -> the key never gets here - it accepts the pick, like Return.
+    IF l > 0
+      IF histremember(curcon.ebuf, curcon) THEN histpersist(curcon.ebuf)
+      StrCopy(curcon.ebuf, '')
+      curcon.cpos := 0
+      curcon.hpos := -1
+      drawedit()
+    ENDIF
+  ELSEIF code = 13
     -> 1.3.1b2 (Audit9 K5): the whole line and its LF, or nothing. A
     -> full queue (a long paste run with Shift+RA+V, or type-ahead while
     -> a command runs) used to keep half the line and glue the next one
@@ -11436,7 +11809,7 @@ ENDPROC
 -> runs in input.device's TASK, which Forbid holds off).
 PROC ihchain(list:PTR TO inputevent)
   DEF ev:PTR TO inputevent, ib:PTR TO intuitionbase, e:PTR TO ihev,
-      take, got, c, k:PTR TO console
+      take, got, c, k:PTR TO console, w:PTR TO window
   got := FALSE
   IF conlist                    -> M10b: whichever ARMED console owns
     ib := intuitionbase         -> the active window takes the events;
@@ -11454,6 +11827,20 @@ PROC ihchain(list:PTR TO inputevent)
           take := TRUE
         ELSEIF (c > IECLASS_RAWKEY) AND (c <= IECLASS_MAX)
           IF k.evmask AND Shl(1, c) THEN take := TRUE
+          -> 1.3.3b1: a pick from OUR menu. Judged HERE, in the same
+          -> input.device pass in which Intuition made the event, so
+          -> the strip it names is the one on the window now: ours is
+          -> ours (IHMENU), anybody else's travels on as before - to a
+          -> client that asked for class 10 (Ed), or down the chain.
+          IF c = IECLASS_MENULIST
+            IF k.mnstrip
+              w := k.win
+              IF w.menustrip = k.mnstrip
+                take := TRUE
+                c := IHMENU
+              ENDIF
+            ENDIF
+          ENDIF
         ENDIF
         IF take
           IF (ihhead - ihtail) < IHMAX
@@ -11498,7 +11885,9 @@ PROC ihdrain()
     ENDIF
     IF c
       curcon := c
-      IF e.cls = IECLASS_RAWKEY
+      IF e.cls = IHMENU
+        domenu(e.code AND $FFFF, e.qual AND $FFFF)   -> 1.3.3b1
+      ELSEIF e.cls = IECLASS_RAWKEY
         IF curcon.evmask AND Shl(1, IECLASS_RAWKEY)
           ihreport(e)           -> class 1 requested as reports: the
         ELSE                    -> client owns the keys raw
@@ -11571,6 +11960,14 @@ PROC ihkey(e:PTR TO ihev)
     -> cooked: only single-byte images reach the line editor -
     -> Intuition's VANILLAKEY delivered exactly those; multi-byte
     -> images are F-key CSI strings and were never cooked input
+    -> 1.3.3b1: Alt+Return and Alt+Enter by their raw codes - what a
+    -> keymap makes of Return under Alt is its own business (the stock
+    -> ones answer 13; one that answers a string or nothing must not
+    -> lose the key)
+    IF ((cd = $44) OR (cd = $43)) AND (q AND (IEQUALIFIER_LALT OR IEQUALIFIER_RALT))
+      ihmap[0] := 13
+      n := 1
+    ENDIF
     IF n = 1
       vkraw := cd                 -> Audit8 J15: Ctrl+H vs Ctrl+Backspace
       dovanilla(ihmap[0], q)
@@ -11903,6 +12300,144 @@ PROC taskalive(t)
   Permit()
 ENDPROC found
 
+-> 1.3.3b1 (reported by Hexaae: Tab beeped on `Assign X: dir DEFER`).
+-> A late-binding (DEFER) or non-binding (PATH) assign has no lock on
+-> the DOS list, only the name it stands for, and a device whose
+-> handler has not been started has no port: turning any of them into
+-> a lock is dos.library's own work (it walks assigns of assigns,
+-> starts handlers) - a real Lock(), which this process may not call.
+-> So the helper process calls it (diskhelper, errand 4), with
+-> pr_WindowPtr -1: a missing volume fails at once, no requester. The
+-> lock it returns belongs to nobody in particular; we use it and free
+-> it by packet like one of our own. What DOS does on that Lock is
+-> what it does when the shell runs the line: a DEFER assign is bound
+-> from then on, a sleeping handler is started.
+-> Only these three cases come here - an ordinary assign, volume or
+-> running device is resolved by packet as before, with no process.
+->
+-> While the helper is inside DOS we sleep, and one thing could make
+-> that sleep last for ever: a name that leads back to THIS handler
+-> (`Assign X: CCON: DEFER`). DOS would send our port a LOCATE_OBJECT
+-> and wait for the answer we are not awake to give. So the wait
+-> watches the port too and refuses exactly those packets, as dopkt
+-> would; every other packet stays queued for the main loop, whose
+-> signal is raised again on the way out.
+PROC helplock(path:PTR TO CHAR)
+  DEF fl:PTR TO filelock, psg, got, n:PTR TO mn, nx:PTR TO mn,
+      pk:PTR TO dospacket, done=FALSE, seen=FALSE
+  IF fhok = FALSE THEN RETURN FALSE
+  fhmode := 4
+  fhpath := path
+  fhlock := 0
+  psg := Shl(1, port.sigbit)
+  SetSignal(0, fhsig)           -> no stale wakeups
+  IF CreateNewProc([NP_ENTRY, fhstub,
+                    NP_NAME, 'ccon-lock',
+                    NP_STACKSIZE, 16384,
+                    NP_COPYVARS, FALSE,
+                    NP_CURRENTDIR, 0,
+                    NP_INPUT, 0,
+                    NP_OUTPUT, 0,
+                    NP_CLOSEINPUT, FALSE,
+                    NP_CLOSEOUTPUT, FALSE,
+                    TAG_DONE, NIL])
+    REPEAT
+      got := Wait(fhsig OR psg)
+      IF got AND fhsig THEN done := TRUE
+      IF got AND psg
+        seen := TRUE
+        Forbid()
+        n := Long(port + 20)     -> mp_MsgList.lh_Head
+        WHILE n.ln.succ
+          nx := n.ln.succ
+          pk := n.ln.name
+          IF pk.type = ACTION_LOCATE_OBJECT
+            Remove(n)
+            ReplyPkt(pk, DOSFALSE, ERROR_ACTION_NOT_KNOWN)
+          ENDIF
+          n := nx
+        ENDWHILE
+        Permit()
+      ENDIF
+    UNTIL done
+    IF seen THEN SetSignal(psg, psg)
+  ENDIF
+  fhmode := 0                   -> back to the common errand
+  IF fhlock = 0 THEN RETURN FALSE
+  fl := Shl(fhlock, 2)
+  curcon.fsdirport := fl.task
+  curcon.fsdirlock := fhlock
+  curcon.fsdirfree := TRUE
+ENDPROC TRUE
+
+-> 1.3.3b1: the OTHER directories of a multi-directory assign
+-> (Assign X: a ADD) - tcresolve gives the first, and through 1.3.2
+-> only C: under Alt+Tab looked further (Audit8 J21, whose code this
+-> is, made general). The locks are copied out under the DOS list lock
+-> and used after it is dropped (no packets while it is held); they
+-> are the assign's own, borrowed as tcresolve borrows the first. A
+-> word with a path after the colon locks that path under each.
+-> Appends to the pool; tchas drops the names already there.
+PROC tcscanmore(dirpart:PTR TO CHAR, pfx:PTR TO CHAR, plen)
+  DEF dl:PTR TO doslist, al:PTR TO assignlist, extra[8]:ARRAY OF LONG,
+      n, i, colon, len, fl:PTR TO filelock, sub,
+      devname[40]:ARRAY OF CHAR, rest[300]:ARRAY OF CHAR
+  len := StrLen(dirpart)
+  IF len > 280 THEN RETURN
+  colon := -1
+  i := 0
+  WHILE (i < len) AND (colon = -1)
+    IF dirpart[i] = ":" THEN colon := i
+    i++
+  ENDWHILE
+  IF (colon < 1) OR (colon > 36) THEN RETURN
+  FOR i := 0 TO colon - 1
+    devname[i] := dirpart[i]
+  ENDFOR
+  devname[colon] := 0
+  -> what follows the colon, less one trailing '/' (tcresolve's rule)
+  len := len - colon - 1
+  FOR i := 0 TO len
+    rest[i] := dirpart[colon + 1 + i]
+  ENDFOR
+  IF len > 1
+    IF (rest[len - 1] = "/") AND (rest[len - 2] <> "/")
+      len := len - 1
+      rest[len] := 0
+    ENDIF
+  ENDIF
+  n := 0
+  dl := LockDosList(LDF_READ OR LDF_ASSIGNS)
+  dl := FindDosEntry(dl, devname, LDF_ASSIGNS)
+  IF dl
+    IF dl.type = DLT_DIRECTORY
+      al := dl.list
+      WHILE (al <> NIL) AND (n < 8)
+        IF al.lock
+          extra[n] := al.lock
+          n++
+        ENDIF
+        al := al.next
+      ENDWHILE
+    ENDIF
+  ENDIF
+  UnLockDosList(LDF_READ OR LDF_ASSIGNS)
+  FOR i := 0 TO n - 1
+    fl := Shl(extra[i], 2)
+    IF fl.task AND (curcon.tcmore = FALSE)    -> J21: stop when full
+      IF len > 0
+        sub := fscall(fl.task, ACTION_LOCATE_OBJECT, extra[i], tcbstr(rest), SHARED_LOCK)
+        IF sub
+          tcscanone(fl.task, sub, pfx, plen)
+          fscall(fl.task, ACTION_FREE_LOCK, sub, 0, 0)
+        ENDIF
+      ELSE
+        tcscanone(fl.task, extra[i], pfx, plen)
+      ENDIF
+    ENDIF
+  ENDFOR
+ENDPROC
+
 -> resolve the word's directory part into fsdirport + fsdirlock;
 -> fsdirfree marks a lock WE made (tcfreelock returns it). Returns
 -> FALSE when the path cannot be resolved without breaking the rules.
@@ -11967,7 +12502,7 @@ PROC tcresolve(dirpart:PTR TO CHAR)
     -> an assign: its lock is the base, the rest is relative to it
     curcon.fsdirlock := dl.lock
     UnLockDosList(LDF_READ OR LDF_DEVICES OR LDF_VOLUMES OR LDF_ASSIGNS)
-    IF curcon.fsdirlock = 0 THEN RETURN FALSE  -> late/nonbinding, unresolved
+    IF curcon.fsdirlock = 0 THEN RETURN FALSE
     fl := Shl(curcon.fsdirlock, 2)
     curcon.fsdirport := fl.task
     IF (colon + 1) < len
@@ -11982,9 +12517,15 @@ PROC tcresolve(dirpart:PTR TO CHAR)
   -> a volume or device: its handler port takes the whole "NAME:path"
   -> name against a zero lock (what dos.library itself does)
   curcon.fsdirport := dl.task
+  i := dl.type
   UnLockDosList(LDF_READ OR LDF_DEVICES OR LDF_VOLUMES OR LDF_ASSIGNS)
-  IF curcon.fsdirport = NIL THEN RETURN FALSE  -> not mounted/started; starting
-  res := fscall(curcon.fsdirport, ACTION_LOCATE_OBJECT, 0,  -> it needs DOS
+  -> 1.3.3b1: a DEFER or PATH assign, or a device not started yet -
+  -> DOS must resolve those, on the helper (helplock's note). A volume
+  -> that is not in its drive stays unresolved: that asks for a disk.
+  IF (i = DLT_LATE) OR (i = DLT_NONBINDING) THEN RETURN helplock(dcopy)
+  IF (i = DLT_DEVICE) AND (curcon.fsdirport = NIL) THEN RETURN helplock(dcopy)
+  IF curcon.fsdirport = NIL THEN RETURN FALSE
+  res := fscall(curcon.fsdirport, ACTION_LOCATE_OBJECT, 0,
                 tcbstr(dcopy), SHARED_LOCK)
   IF res = 0 THEN RETURN FALSE
   curcon.fsdirlock := res
@@ -12725,8 +13266,7 @@ PROC tcscancmd(pfx:PTR TO CHAR, plen)
       cli:PTR TO commandlineinterface, pnb, pn:PTR TO pathnode,
       fl:PTR TO filelock, port:PTR TO mp,
       dl:PTR TO doslibrary, rn:PTR TO rootnode, di:PTR TO dosinfo,
-      bn:PTR TO CHAR, nb[40]:ARRAY OF CHAR, l, i,
-      cdl:PTR TO doslist, al:PTR TO assignlist, extra[8]:ARRAY OF LONG, n
+      bn:PTR TO CHAR, nb[40]:ARRAY OF CHAR, l, i
   curcon.tcn := 0
   curcon.tcpu := 0
   curcon.tcmore := FALSE
@@ -12773,29 +13313,8 @@ PROC tcscancmd(pfx:PTR TO CHAR, plen)
     tcfreelock()
   ENDIF
   -> Audit8 J21: the rest of a multi-directory C: (Assign C: x ADD) -
-  -> tcresolve took only the first. The locks are copied out under the
-  -> DOS list lock and scanned after it is dropped (no packets while it
-  -> is held), the same borrowing tcresolve does with the first one.
-  n := 0
-  cdl := LockDosList(LDF_READ OR LDF_ASSIGNS)
-  cdl := FindDosEntry(cdl, 'C', LDF_ASSIGNS)
-  IF cdl
-    IF cdl.type = DLT_DIRECTORY
-      al := cdl.list
-      WHILE (al <> NIL) AND (n < 8)
-        IF al.lock
-          extra[n] := al.lock
-          n++
-        ENDIF
-        al := al.next
-      ENDWHILE
-    ENDIF
-  ENDIF
-  UnLockDosList(LDF_READ OR LDF_ASSIGNS)
-  FOR i := 0 TO n - 1
-    fl := Shl(extra[i], 2)
-    IF fl.task AND (curcon.tcmore = FALSE) THEN tcscanone(fl.task, extra[i], pfx, plen)
-  ENDFOR
+  -> tcresolve took only the first (1.3.3b1: tcscanmore, for any assign)
+  tcscanmore('C:', pfx, plen)
   proc := tcclient()
   IF proc = NIL THEN RETURN
   IF proc.cli = 0 THEN RETURN
@@ -13181,17 +13700,24 @@ ENDPROC
 -> always shows what Enter would accept. Shared by Tab/Shift+Tab
 -> cycling and the arrow walk - one place that knows how a menu pick
 -> becomes text, instead of two that must agree about the suffix.
+-> 1.3.3b1: the pick is built from the STEM (the word as the menu
+-> found it - its drawer part is what every candidate hangs on) and
+-> quoted when it needs it. A file's quote is closed, so the line is
+-> a whole command at every step; no blank, the word is unfinished.
 PROC tcpick(n)
-  DEF p:PTR TO CHAR, sfx[2]:ARRAY OF CHAR
+  DEF p:PTR TO CHAR, k
   curcon.tcsel := n
   p := curcon.tcc[n]
-  StrCopy(curcon.tctmp, p + 1)
-  IF p[0] AND 1                    -> 1.2.7b10: ':' or '/', never
-    sfx[0] := tcsuffix(p[0])       -> a space - the word is unfinished
-    sfx[1] := 0
-    StrAdd(curcon.tctmp, sfx)
+  IF p[0] AND 1                    -> 1.2.7b10: ':' or '/'
+    k := tcbuild(curcon.tcstem, StrLen(curcon.tcstem), p + 1,
+                 StrLen(p + 1), tcsuffix(p[0]), 0, curcon.tctmp, 414)
+  ELSE
+    k := tcbuild(curcon.tcstem, StrLen(curcon.tcstem), p + 1,
+                 StrLen(p + 1), 0, 1, curcon.tctmp, 414)
   ENDIF
-  IF tcreplace(curcon.tctmp, StrLen(curcon.tctmp)) THEN drawedit()
+  IF k > 0
+    IF tcreplace(curcon.tctmp, k) THEN drawedit()
+  ENDIF
   tcmenudraw()
 ENDPROC
 
@@ -13241,7 +13767,8 @@ ENDPROC n
 -> same key - both just cycle.
 PROC dotab(back, cmd)
   DEF s:PTR TO CHAR, l, i, sep, plen, cpl, p:PTR TO CHAR, devok,
-      dirp[300]:ARRAY OF CHAR, sfx[2]:ARRAY OF CHAR, n
+      dirp[300]:ARRAY OF CHAR, n, ws, open, wl,
+      lg[304]:ARRAY OF CHAR, pfx:PTR TO CHAR
   IF curcon.tcactive
     IF curcon.tcshown = 0 THEN RETURN
     IF back
@@ -13263,30 +13790,41 @@ PROC dotab(back, cmd)
      (fsname = NIL) OR (curcon.tcpool = NIL) THEN RETURN
   s := curcon.ebuf
   l := StrLen(curcon.ebuf)
-  -> the word: back from the cursor to the last space (v1: no quotes)
-  i := curcon.cpos
-  WHILE (i > 0) AND (s[i - 1] <> 32)
-    i := i - 1
-  ENDWHILE
-  curcon.tcws := i
+  -> the word under the cursor. 1.3.3b1 (reported by Hexaae): by the
+  -> shell's quoting rules, where it used to walk back to the last
+  -> blank - so `"My Dra<Tab>` completes inside its quote. lg gets the
+  -> word as the shell will read it (quotes and '*' escapes resolved):
+  -> that is what names a directory and what candidates are matched to.
+  ws, open := tcwordat(s, curcon.cpos)
+  wl := curcon.cpos - ws
+  IF wl > 300 THEN RETURN
+  curcon.tcws := ws
   curcon.tcwend := curcon.cpos
+  -> Tab just inside a closing quote (`"My Dra|"`): that quote is part
+  -> of the word being rewritten, or a finished name would get a second
+  IF open
+    IF s[curcon.cpos] = 34 THEN curcon.tcwend := curcon.cpos + 1
+  ENDIF
+  n := tcunq(s + ws, wl, lg, 300)
+  IF n < 0 THEN RETURN
   -> split the word at its last '/' or ':': dirpart + prefix
-  sep := curcon.tcws
-  FOR i := curcon.tcws TO curcon.cpos - 1
-    IF (s[i] = "/") OR (s[i] = ":") THEN sep := i + 1
+  sep := 0
+  FOR i := 0 TO n - 1
+    IF (lg[i] = "/") OR (lg[i] = ":") THEN sep := i + 1
   ENDFOR
   -> 1.2.7b10: sep still sitting where it started means no '/' and no
   -> ':' has been typed yet, so this word could still BECOME a device
   -> name and the DOS list is worth scanning. Captured HERE because
   -> tcws is overwritten with sep a few lines down and the test would
   -> then be true for every word.
-  devok := IF sep = curcon.tcws THEN TRUE ELSE FALSE
-  IF (sep - curcon.tcws) > 280 THEN RETURN
-  FOR i := 0 TO sep - curcon.tcws - 1
-    dirp[i] := s[curcon.tcws + i]
+  devok := IF sep = 0 THEN TRUE ELSE FALSE
+  IF sep > 280 THEN RETURN
+  FOR i := 0 TO sep - 1
+    dirp[i] := lg[i]
   ENDFOR
-  dirp[sep - curcon.tcws] := 0
-  plen := curcon.cpos - sep
+  dirp[sep] := 0
+  plen := n - sep
+  pfx := lg + sep
   -> 1.2.8b6 TABREQ: an EMPTY word - no dirpart, no prefix - is the
   -> one case where completion has nothing to go on and would list
   -> the whole directory. With the switch set that is the requester's
@@ -13296,10 +13834,10 @@ PROC dotab(back, cmd)
   IF curcon.ptabreq AND (cmd = FALSE) AND (curcon.cpos = curcon.tcws)
     IF tabreq() THEN RETURN
   ENDIF
-  -> candidates are BARE names: replacement must start after the
-  -> dirpart, or `version l:c<Tab>` eats its "l:" (latent since
-  -> M5b - plain words never showed it, path words always did)
-  curcon.tcws := sep
+  -> candidates are BARE names. Through 1.3.2 the replacement began
+  -> after the dirpart; 1.3.3b1 rewrites the whole word (tcbuild puts
+  -> the dirpart back in front of the name), because a name that needs
+  -> quotes needs the opening one before the dirpart.
   -> Theme B #2 (word-one command completion) tried and reverted
   -> (19.7.26 night) - cluttered the menu with C:/resident/Path
   -> entries he didn't want mixed into plain filename completion.
@@ -13310,22 +13848,23 @@ PROC dotab(back, cmd)
   IF cmd AND devok
     -> devok is exactly "no '/' and no ':' typed yet" - and the DOS
     -> list stays out of it below: nothing on it can be run
-    tcscancmd(s + sep, plen)
+    tcscancmd(pfx, plen)
     devok := FALSE
   ELSE
     IF tcresolve(dirp) = FALSE
       DisplayBeep(NIL)
       RETURN
     ENDIF
-    tcscan(s + sep, plen)
-    tcfreelock()
+    tcscan(pfx, plen)
+    tcscanmore(dirp, pfx, plen)   -> 1.3.3b1: Assign ... ADD's other
+    tcfreelock()                  -> directories
   ENDIF
   -> 1.2.7b10: devices MERGE with the directory's own matches rather
   -> than replacing them - the same rule his RAM:-vs-C: catch settled
   -> for word-one completion. `du<Tab>` in a directory holding
   -> dumps.txt should offer dumps.txt AND DUMP:, not pick a source
   -> and hide the other. After tcscan, which does the reset.
-  IF devok THEN tcscandev(s + sep, plen)
+  IF devok THEN tcscandev(pfx, plen)
   IF curcon.tcn = 0
     DisplayBeep(NIL)
     RETURN
@@ -13333,12 +13872,20 @@ PROC dotab(back, cmd)
   tcsort()
   IF curcon.tcn = 1
     -> the one match: complete it, '/' opens a dir, ' ' ends a file
+    -> (1.2.7b10: ':' ends a device). 1.3.3b1: a name the shell would
+    -> split is quoted, path and all; a file's quote is closed before
+    -> its blank, a drawer's stays open - the next Tab goes on inside it
     p := curcon.tcc[0]
-    StrCopy(curcon.tctmp, p + 1)
-    sfx[0] := tcsuffix(p[0])    -> 1.2.7b10: ':' device, '/' dir,
-    sfx[1] := 0                 -> ' ' file - the word is finished
-    StrAdd(curcon.tctmp, sfx)
-    IF tcreplace(curcon.tctmp, StrLen(curcon.tctmp))
+    IF p[0] AND 1
+      n := tcbuild(s + ws, wl, p + 1, StrLen(p + 1), tcsuffix(p[0]), 0,
+                   curcon.tctmp, 414)
+    ELSE
+      n := tcbuild(s + ws, wl, p + 1, StrLen(p + 1), 0, 3,
+                   curcon.tctmp, 414)
+    ENDIF
+    i := FALSE
+    IF n > 0 THEN i := tcreplace(curcon.tctmp, n)
+    IF i
       drawedit()
     ELSE
       DisplayBeep(NIL)
@@ -13350,12 +13897,11 @@ PROC dotab(back, cmd)
   cpl := tccommon()
   IF cpl > 0
     p := curcon.tcc[0]
-    FOR i := 0 TO cpl - 1
-      curcon.tctmp[i] := p[1 + i]
-    ENDFOR
-    curcon.tctmp[cpl] := 0
-    SetStr(curcon.tctmp, cpl)
-    IF tcreplace(curcon.tctmp, cpl) THEN drawedit()
+    -> 1.3.3b1: unfinished, so a quote it needed stays open
+    n := tcbuild(s + ws, wl, p + 1, cpl, 0, 0, curcon.tctmp, 414)
+    IF n > 0
+      IF tcreplace(curcon.tctmp, n) THEN drawedit()
+    ENDIF
   ENDIF
   IF curcon.ptabmenu = FALSE
     -> 1.2.8b4 NOTABMENU: the same candidate cycle with nothing drawn.
@@ -13506,6 +14052,6 @@ PROC satisfyreads()
   ENDWHILE
 ENDPROC
 
-vers: CHAR '$VER: ccon-handler 1.3.2 (27.11.26) CCON: LTX console handler', 0
+vers: CHAR '$VER: ccon-handler 1.3.3b1 (29.12.26) CCON: LTX console handler', 0
 engine:
   INCBIN 'engine/engine.bin'

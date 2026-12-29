@@ -221,5 +221,8 @@ struct con {
   LONG iconid; /* 4312 */
   LONG zbit; /* 4316 */
   LONG cursdefer; /* 4320 */
-  LONG altowner; /* 4324 */
-}; /* size 4328 */
+  LONG pmenu; /* 4324 */
+  LONG mnstrip; /* 4328 */
+  LONG mnvi; /* 4332 */
+  LONG altowner; /* 4336 */
+}; /* size 4340 */
